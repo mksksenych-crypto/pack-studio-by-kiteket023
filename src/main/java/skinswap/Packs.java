@@ -111,6 +111,20 @@ public class Packs {
             }
             return null;
         }
+        /** Первая текстура модели предмета, если обычной иконки в паке нет. */
+        byte[] modelTexture(String item) throws IOException {
+            byte[] data = read(A + "models/item/" + item + ".json");
+            if (data == null) return null;
+            var model = JsonParser.parseString(new String(data, StandardCharsets.UTF_8)).getAsJsonObject();
+            if (!model.has("textures")) return null;
+            for (var e : model.getAsJsonObject("textures").entrySet()) {
+                String ref = e.getValue().getAsString();
+                String[] r = ref.contains(":") ? ref.split(":", 2) : new String[]{"minecraft", ref};
+                byte[] png = read("assets/" + r[0] + "/textures/" + r[1] + ".png");
+                if (png != null) return png;
+            }
+            return null;
+        }
         public void close() throws IOException { zip.close(); }
     }
 

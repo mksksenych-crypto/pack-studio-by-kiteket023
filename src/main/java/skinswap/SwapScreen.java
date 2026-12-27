@@ -18,8 +18,8 @@ import java.nio.file.Path;
 import java.util.*;
 
 public class SwapScreen extends Screen {
-    static final String[] CATS = {"Оружие", "Инструменты", "Броня", "Еда", "Прочее", "Талисманы", "Блоки", "Небо", "Меню", "Всё"};
-    static final String[] CAT_ICONS = {"netherite_sword", "diamond_pickaxe", "netherite_chestplate", "golden_apple", "ender_pearl", "totem_of_undying", "grass_block", "sunflower", "crafting_table", "chest"};
+    static final String[] CATS = {"Оружие", "Инструменты", "Броня", "Еда", "Прочее", "Талисманы", "Блоки", "Небо", "Меню", "Всё", "FunTime"};
+    static final String[] CAT_ICONS = {"netherite_sword", "diamond_pickaxe", "netherite_chestplate", "golden_apple", "ender_pearl", "totem_of_undying", "grass_block", "sunflower", "crafting_table", "chest", "player_head"};
     static final List<List<String>> ITEMS = new ArrayList<>();
     static {
         String[] mats = {"netherite", "diamond", "iron", "golden", "stone", "wooden"};
@@ -42,11 +42,14 @@ public class SwapScreen extends Screen {
         ITEMS.add(new ArrayList<>(Packs.GUI.keySet()));
         ITEMS.add(Registries.ITEM.getIds().stream().filter(i -> i.getNamespace().equals("minecraft") && !i.getPath().equals("air"))
             .map(Identifier::getPath).sorted().toList());
+        ITEMS.add(List.of("totem_of_undying"));
     }
     static List<String> words(String s) { return Arrays.asList(s.split(" ")); }
 
     static final Identifier LOGO = Identifier.of("skinswap", "textures/gui/logo.png");
-    static final int ACCENT = 0xFFFF9F1C, CARD = 0xFF24242E, HOVER = 0xFF34343F, ACTIVE = 0xFF5A3B14;
+    static final int[] THEMES = {0xFFFF9F1C, 0xFFFF4D5A, 0xFFFF5CC8, 0xFFA066FF, 0xFF4D8DFF, 0xFF22CCDD, 0xFF4CD964, 0xFFE8E8E8};
+    static int ACCENT = THEMES[0], ACTIVE;
+    static final int CARD = 0xFF24242E, HOVER = 0xFF34343F;
     static final Map<String, Identifier> ICONS = new HashMap<>();
     static int cat = 0;
     static String item = "netherite_sword";
@@ -61,6 +64,10 @@ public class SwapScreen extends Screen {
         g.fill(x + 2, y, x + bw - 2, y + bh, color);
         g.fill(x, y + 2, x + 2, y + bh - 2, color);
         g.fill(x + bw - 2, y + 2, x + bw, y + bh - 2, color);
+    }
+
+    static int shade(int c, float k) {
+        return 0xFF000000 | (int) ((c >> 16 & 255) * k) << 16 | (int) ((c >> 8 & 255) * k) << 8 | (int) ((c & 255) * k);
     }
 
     boolean over(int x, int y, int bw, int bh) { return mx >= x && mx < x + bw && my >= y && my < y + bh; }
@@ -115,9 +122,16 @@ public class SwapScreen extends Screen {
         hits.clear();
         w = Math.min(width - 12, 460); h = Math.min(height - 12, 260);
         left = (width - w) / 2; top = (height - h) / 2;
+        ACCENT = THEMES[Math.floorMod(Hud.config.theme, THEMES.length)];
+        ACTIVE = shade(ACCENT, 0.38f);
         box(g, left - 1, top - 1, w + 2, h + 2, ACCENT);
         box(g, left, top, w, h, 0xFF15151C);
-        g.fillGradient(left + 2, top + 2, left + w - 2, top + 34, 0xFF3A2410, 0xFF15151C);
+        g.fillGradient(left + 2, top + 2, left + w - 2, top + 34, shade(ACCENT, 0.25f), 0xFF15151C);
+        for (int i = 0; i < THEMES.length; i++) {
+            int t = i, x = left + 130 + i * 12;
+            g.fill(x, top + 12, x + 10, top + 22, THEMES[i]);
+            hits.add(new Hit(x, top + 12, 10, 10, () -> { Hud.config.theme = t; Hud.save(); }));
+        }
         g.drawTexture(RenderLayer::getGuiTextured, LOGO, left + 8, top + 4, 0, 0, 28, 28, 28, 28);
         g.drawTextWithShadow(textRenderer, "PACK STUDIO", left + 42, top + 9, ACCENT);
         g.drawTextWithShadow(textRenderer, "by kiteket023", left + 42, top + 20, 0xFF9999A5);
@@ -146,6 +160,20 @@ public class SwapScreen extends Screen {
         }
     }
 
+    void drawIndicators(DrawContext g) {
+        int x = left + 100, cw = (w - 108) / 2;
+        g.drawTextWithShadow(textRenderer, "Что показывать на экране", x, top + 38, ACCENT);
+        int step = Math.min(20, (h - 58) / 9);
+        for (int i = 0; i < Hud.ALL.size(); i++) {
+            var ft = Hud.ALL.get(i);
+            int bx = x + (ft.sphere() ? cw : 0), y = top + 50 + (ft.sphere() ? i - 8 : i) * step;
+            boolean on = Hud.config.on.contains(ft.name());
+            box(g, bx, y, cw - 4, step - 2, on ? ACTIVE : over(bx, y, cw - 4, step - 2) ? HOVER : CARD);
+            g.drawTextWithShadow(textRenderer, textRenderer.trimToWidth((on ? "✔ " : "") + ft.name(), cw - 10), bx + 4, y + (step - 10) / 2, 0xFFEEEEEE);
+            hits.add(new Hit(bx, y, cw - 4, step - 2, () -> { if (!Hud.config.on.remove(ft.name())) Hud.config.on.add(ft.name()); Hud.save(); }));
+        }
+    }
+
     void drawMain(DrawContext g) {
         int step = Math.min(24, (h - 40) / CATS.length);
         for (int i = 0; i < CATS.length; i++) {
@@ -155,6 +183,7 @@ public class SwapScreen extends Screen {
             g.drawTextWithShadow(textRenderer, CATS[i], left + 28, y + (step - 10) / 2, 0xFFEEEEEE);
             hits.add(new Hit(left + 6, y, 88, step - 2, () -> { cat = c; item = ITEMS.get(c).get(0); itemScroll = 0; packScroll = 0; }));
         }
+        if (cat == CATS.length - 1) { drawIndicators(g); return; }
         int ix = left + 100, iy = top + 38, ih = h - 68;
         List<String> items = ITEMS.get(cat);
         g.enableScissor(ix, iy, ix + 132, iy + ih);
@@ -195,7 +224,7 @@ public class SwapScreen extends Screen {
             hits.add(new Hit(x, iy + ih - 14, seg, 14, () -> { if (deg == 0) Packs.hue.remove(chosen); else Packs.hue.put(chosen, deg); }));
         }
         button(g, "Сбросить", left + w - 184, top + h - 24, 80, CARD, () -> { Packs.selection.remove(item); Packs.hue.remove(item); });
-        button(g, "Взять в игру", left + w - 98, top + h - 24, 92, 0xFFB86B00, () -> { close(); Packs.apply(); });
+        button(g, "Взять в игру", left + w - 98, top + h - 24, 92, shade(ACCENT, 0.7f), () -> { close(); Packs.apply(); });
     }
 
     void openDialog() {
@@ -223,6 +252,7 @@ public class SwapScreen extends Screen {
         Identifier id = null;
         try (Packs.Pack p = new Packs.Pack(pack)) {
             byte[] data = p.read(Packs.texturePaths(it));
+            if (data == null) data = p.modelTexture(it);
             var img = Packs.image(data);
             if (img != null && img.getHeight() > img.getWidth()) {
                 var out = new java.io.ByteArrayOutputStream();

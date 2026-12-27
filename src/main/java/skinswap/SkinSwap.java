@@ -11,6 +11,7 @@ public class SkinSwap implements ClientModInitializer {
     @Override public void onInitializeClient() {
         KeyBinding key = KeyBindingHelper.registerKeyBinding(new KeyBinding(
             "Меню SkinSwap", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, "SkinSwap"));
+        Hud.register();
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (key.wasPressed()) mc.setScreen(new SwapScreen());
         });
