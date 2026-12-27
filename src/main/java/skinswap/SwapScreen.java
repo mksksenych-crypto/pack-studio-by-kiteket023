@@ -18,8 +18,8 @@ import java.nio.file.Path;
 import java.util.*;
 
 public class SwapScreen extends Screen {
-    static final String[] CATS = {"Оружие", "Инструменты", "Броня", "Еда", "Прочее", "Талисманы", "Блоки", "Небо"};
-    static final String[] CAT_ICONS = {"netherite_sword", "diamond_pickaxe", "netherite_chestplate", "golden_apple", "ender_pearl", "totem_of_undying", "grass_block", "sunflower"};
+    static final String[] CATS = {"Оружие", "Инструменты", "Броня", "Еда", "Прочее", "Талисманы", "Блоки", "Небо", "Меню", "Всё"};
+    static final String[] CAT_ICONS = {"netherite_sword", "diamond_pickaxe", "netherite_chestplate", "golden_apple", "ender_pearl", "totem_of_undying", "grass_block", "sunflower", "crafting_table", "chest"};
     static final List<List<String>> ITEMS = new ArrayList<>();
     static {
         String[] mats = {"netherite", "diamond", "iron", "golden", "stone", "wooden"};
@@ -39,6 +39,9 @@ public class SwapScreen extends Screen {
         ITEMS.add(words("totem_of_undying"));
         ITEMS.add(new ArrayList<>(Packs.BLOCKS.keySet()));
         ITEMS.add(Packs.SKY);
+        ITEMS.add(new ArrayList<>(Packs.GUI.keySet()));
+        ITEMS.add(Registries.ITEM.getIds().stream().filter(i -> i.getNamespace().equals("minecraft") && !i.getPath().equals("air"))
+            .map(Identifier::getPath).sorted().toList());
     }
     static List<String> words(String s) { return Arrays.asList(s.split(" ")); }
 
@@ -75,6 +78,16 @@ public class SwapScreen extends Screen {
             case "clouds" -> "white_wool";
             case "end_sky" -> "ender_eye";
             case "rain" -> "water_bucket";
+            case "gui_inventory" -> "player_head";
+            case "gui_crafting_table" -> "crafting_table";
+            case "gui_generic_54" -> "chest";
+            case "gui_shulker_box" -> "shulker_box";
+            case "gui_furnace" -> "furnace";
+            case "gui_anvil" -> "anvil";
+            case "gui_enchanting_table" -> "enchanting_table";
+            case "gui_brewing_stand" -> "brewing_stand";
+            case "gui_hotbar" -> "item_frame";
+            case "gui_crosshair" -> "target";
             default -> id;
         };
         return new ItemStack(Registries.ITEM.get(Identifier.ofVanilla(shown)));
@@ -87,6 +100,11 @@ public class SwapScreen extends Screen {
             case "clouds" -> "Облака";
             case "end_sky" -> "Небо Края";
             case "rain" -> "Дождь";
+            case "gui_inventory" -> "Инвентарь";
+            case "gui_crafting_table" -> "Меню крафта";
+            case "gui_generic_54" -> "Сундук";
+            case "gui_hotbar" -> "Хотбар";
+            case "gui_crosshair" -> "Прицел";
             default -> stack(id).getName().getString();
         };
     }
@@ -143,9 +161,10 @@ public class SwapScreen extends Screen {
         for (int i = 0; i < items.size(); i++) {
             String id = items.get(i);
             int x = ix + i % 6 * 22, y = iy + i / 6 * 22 - itemScroll;
+            if (y + 20 < iy || y > iy + ih) continue;
             box(g, x, y, 20, 20, id.equals(item) ? ACCENT : over(x, y, 20, 20) ? HOVER : CARD);
             g.drawItem(stack(id), x + 2, y + 2);
-            if (Packs.selection.containsKey(id)) g.fill(x + 15, y + 1, x + 19, y + 5, 0xFF4CD964);
+            if (Packs.selection.containsKey(id) || Packs.hue.containsKey(id)) g.fill(x + 15, y + 1, x + 19, y + 5, 0xFF4CD964);
             if (y >= iy && y + 20 <= iy + ih) hits.add(new Hit(x, y, 20, 20, () -> { item = id; packScroll = 0; }));
         }
         g.disableScissor();
@@ -154,17 +173,28 @@ public class SwapScreen extends Screen {
         g.drawTextWithShadow(textRenderer, textRenderer.trimToWidth(title(item), pw), px, iy, ACCENT);
         List<String> list = Packs.list().stream().filter(p -> icon(p, item) != null).toList();
         if (list.isEmpty()) g.drawTextWithShadow(textRenderer, "Нет паков с этим", px, iy + 18, 0xFF9999A5);
-        g.enableScissor(px, iy + 14, left + w, iy + ih);
+        g.enableScissor(px, iy + 14, left + w, iy + ih - 16);
         for (int i = 0; i < list.size(); i++) {
             String pack = list.get(i);
             int x = px + i % cols * 58, y = iy + 14 + i / cols * 58 - packScroll;
             box(g, x, y, 54, 54, pack.equals(Packs.selection.get(item)) ? ACTIVE : over(x, y, 54, 54) ? HOVER : CARD);
             g.drawTexture(RenderLayer::getGuiTextured, icon(pack, item), x + 11, y + 4, 0, 0, 32, 32, 32, 32);
             g.drawCenteredTextWithShadow(textRenderer, textRenderer.trimToWidth(pack.replace(".zip", ""), 50), x + 27, y + 42, 0xFFDDDDDD);
-            if (y >= iy + 14 && y + 54 <= iy + ih) hits.add(new Hit(x, y, 54, 54, () -> Packs.selection.put(item, pack)));
+            if (y >= iy + 14 && y + 54 <= iy + ih - 16) hits.add(new Hit(x, y, 54, 54, () -> Packs.selection.put(item, pack)));
         }
         g.disableScissor();
-        button(g, "Сбросить", left + w - 184, top + h - 24, 80, CARD, () -> Packs.selection.remove(item));
+        // полоска цвета: клик перекрашивает выбранный предмет
+        String chosen = item;
+        g.drawTextWithShadow(textRenderer, "Цвет", px, iy + ih - 11, 0xFF9999A5);
+        int bx = px + 26, seg = Math.max(2, (pw - 30) / 24);
+        for (int i = 0; i < 24; i++) {
+            int deg = i * 15, x = bx + i * seg;
+            boolean sel = Packs.hue.getOrDefault(chosen, 0) == deg;
+            g.fill(x, iy + ih - (sel ? 15 : 12), x + seg, iy + ih - (sel ? 0 : 3),
+                i == 0 ? 0xFFFFFFFF : 0xFF000000 | java.awt.Color.HSBtoRGB(deg / 360f, 0.8f, 1f));
+            hits.add(new Hit(x, iy + ih - 14, seg, 14, () -> { if (deg == 0) Packs.hue.remove(chosen); else Packs.hue.put(chosen, deg); }));
+        }
+        button(g, "Сбросить", left + w - 184, top + h - 24, 80, CARD, () -> { Packs.selection.remove(item); Packs.hue.remove(item); });
         button(g, "Взять в игру", left + w - 98, top + h - 24, 92, 0xFFB86B00, () -> { close(); Packs.apply(); });
     }
 

@@ -27,12 +27,48 @@ public class Packs {
     /** предмет -> название пака */
     static Map<String, String> selection = new LinkedHashMap<>();
 
+    /** предмет -> поворот цвета в градусах */
+    static Map<String, Integer> hue = new LinkedHashMap<>();
+    static final Path HUE = DIR.resolve("colors.json");
+    static final Map<String, String> GUI = new LinkedHashMap<>();
+    static {
+        for (String n : "inventory crafting_table generic_54 shulker_box furnace anvil enchanting_table brewing_stand".split(" "))
+            GUI.put("gui_" + n, "textures/gui/container/" + n + ".png");
+        GUI.put("gui_hotbar", "textures/gui/sprites/hud/hotbar.png");
+        GUI.put("gui_crosshair", "textures/gui/sprites/hud/crosshair.png");
+    }
+
     static void load() {
         try {
             Files.createDirectories(STORE);
             if (Files.exists(SAVE)) selection = new Gson().fromJson(Files.readString(SAVE),
                 new TypeToken<LinkedHashMap<String, String>>() {}.getType());
+            if (Files.exists(HUE)) hue = new Gson().fromJson(Files.readString(HUE),
+                new TypeToken<LinkedHashMap<String, Integer>>() {}.getType());
         } catch (Exception e) { e.printStackTrace(); }
+    }
+
+    static BufferedImage shift(BufferedImage in, int degrees) {
+        var out = new BufferedImage(in.getWidth(), in.getHeight(), BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < in.getHeight(); y++) for (int x = 0; x < in.getWidth(); x++) {
+            int c = in.getRGB(x, y);
+            float[] v = java.awt.Color.RGBtoHSB(c >> 16 & 255, c >> 8 & 255, c & 255, null);
+            out.setRGB(x, y, (c & 0xFF000000) | (java.awt.Color.HSBtoRGB(v[0] + degrees / 360f, v[1], v[2]) & 0xFFFFFF));
+        }
+        return out;
+    }
+
+    static byte[] png(BufferedImage img) throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(img, "png", bytes);
+        return bytes.toByteArray();
+    }
+
+    /** Перекрашивает текстуру в нашем паке; если её там нет, берёт ванильную. */
+    static void tint(String path, int degrees) throws IOException {
+        Path p = OUT.resolve(A + path);
+        BufferedImage img = Files.exists(p) ? image(Files.readAllBytes(p)) : vanilla(path);
+        if (img != null) write(A + path, png(shift(img, degrees)));
     }
 
     static List<String> list() {
@@ -106,9 +142,11 @@ public class Packs {
 
     /** Где в паке искать картинку для предмета, блока или неба. */
     static String[] texturePaths(String id) {
+        if (GUI.containsKey(id)) return new String[]{A + GUI.get(id)};
         if (SKY.contains(id)) return new String[]{A + "textures/environment/" + id + ".png"};
         if (BLOCKS.containsKey(id)) return both("block", "blocks", BLOCKS.get(id)[0]);
-        return both("item", "items", id);
+        String[] i = both("item", "items", id), b = both("block", "blocks", id);
+        return new String[]{i[0], i[1], b[0], b[1]};
     }
 
     static void write(String path, byte[] data) throws IOException {
@@ -208,10 +246,15 @@ public class Packs {
         String[] parts = layer == 1 ? new String[]{"helmet", "chestplate", "boots"} : new String[]{"leggings"};
         for (String part : parts) {
             String name = selection.get(prefix + "_" + part);
-            if (name == null || !list().contains(name)) continue;
-            try (Pack pack = new Pack(name)) {
-                BufferedImage src = image(pack.read(A + target, A + "textures/models/armor/" + old + "_layer_" + layer + suffix + ".png"));
-                if (src == null) continue;
+            if (name != null && !list().contains(name)) name = null;
+            Integer d = hue.get(prefix + "_" + part);
+            if (name == null && d == null) continue;
+            BufferedImage src = vanilla(target);
+            if (name != null) try (Pack pack = new Pack(name)) {
+                src = image(pack.read(A + target, A + "textures/models/armor/" + old + "_layer_" + layer + suffix + ".png"));
+            }
+            if (src != null) {
+                if (d != null) src = shift(src, d);
                 int[] r = switch (part) {
                     case "helmet" -> new int[]{0, 0, 64, 16};
                     case "chestplate" -> new int[]{16, 16, 48, 16};
@@ -233,6 +276,7 @@ public class Packs {
         try {
             Files.createDirectories(DIR);
             Files.writeString(SAVE, new Gson().toJson(selection));
+            Files.writeString(HUE, new Gson().toJson(hue));
             if (Files.exists(OUT)) try (var s = Files.walk(OUT)) {
                 s.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
             }
@@ -241,13 +285,22 @@ public class Packs {
                 String item = e.getKey();
                 if (!list().contains(e.getValue())) continue;
                 try (Pack pack = new Pack(e.getValue())) {
+                    if (GUI.containsKey(item)) {
+                        copyTexture(pack, texturePaths(item), A + GUI.get(item));
+                        if (item.equals("gui_hotbar") && pack.read(A + GUI.get(item)) == null) {
+                            BufferedImage old = image(pack.read(A + "textures/gui/widgets.png"));
+                            if (old != null) write(A + GUI.get(item), png(old.getSubimage(0, 0, old.getWidth() * 182 / 256, old.getHeight() * 22 / 256)));
+                        }
+                        continue;
+                    }
                     if (SKY.contains(item)) { copyTexture(pack, texturePaths(item), texturePaths(item)[0]); continue; }
                     if (BLOCKS.containsKey(item)) {
                         for (String t : BLOCKS.get(item)) copyTexture(pack, both("block", "blocks", t), A + "textures/block/" + t + ".png");
                         continue;
                     }
                     if (item.startsWith("leather_")) copyTexture(pack, texturePaths(item + "_overlay"), A + "textures/item/" + item + "_overlay.png");
-                    copyTexture(pack, texturePaths(item), A + "textures/item/" + item + ".png");
+                    copyTexture(pack, both("item", "items", item), A + "textures/item/" + item + ".png");
+                    copyTexture(pack, both("block", "blocks", item), A + "textures/block/" + item + ".png");
                     if (item.equals("bow")) for (int i = 0; i < 3; i++)
                         copyTexture(pack, texturePaths("bow_pulling_" + i), A + "textures/item/bow_pulling_" + i + ".png");
                     if (item.equals("crossbow")) for (String t : new String[]{"standby", "pulling_0", "pulling_1", "pulling_2", "arrow", "firework"})
@@ -257,6 +310,20 @@ public class Packs {
                         A + "textures/entity/equipment/wings/elytra.png");
                     copyModel(pack, item);
                 } catch (Exception ex) { ex.printStackTrace(); }
+            }
+            for (var e : hue.entrySet()) {
+                String id = e.getKey(); int d = e.getValue();
+                if (GUI.containsKey(id)) tint(GUI.get(id), d);
+                else if (SKY.contains(id)) tint("textures/environment/" + id + ".png", d);
+                else if (BLOCKS.containsKey(id)) for (String t : BLOCKS.get(id)) tint("textures/block/" + t + ".png", d);
+                else {
+                    tint("textures/item/" + id + ".png", d);
+                    Path own = OUT.resolve(A + "textures/item/skinswap/" + id);
+                    if (Files.exists(own)) try (var files = Files.list(own)) {
+                        for (Path f : files.filter(f -> f.toString().endsWith(".png")).toList())
+                            tint("textures/item/skinswap/" + id + "/" + f.getFileName(), d);
+                    }
+                }
             }
             for (String m : new String[]{"netherite", "diamond", "iron", "gold", "chainmail", "leather", "turtle_scute"}) { armor(m, 1); armor(m, 2); }
 
