@@ -70,7 +70,7 @@ public class SwapScreen extends Screen {
         ICONS.clear();
     }
 
-    @Override public void filesDragged(List<Path> paths) { imported(paths); }
+      @Override public void onFilesDropped(List<Path> paths) { imported(paths); }
 
     Identifier icon(String pack, String it) {
         String key = pack + "|" + it;
