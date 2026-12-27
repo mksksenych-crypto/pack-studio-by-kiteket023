@@ -78,15 +78,37 @@ public class Packs {
         public void close() throws IOException { zip.close(); }
     }
 
-    /** Пути текстуры предмета: новый формат и старый (1.8–1.12). */
-    static String[] texturePaths(String item) {
-        String old = item.replace("golden_", "gold_").replace("wooden_", "wood_");
-        if (item.equals("totem_of_undying")) old = "totem";
-        if (item.equals("golden_apple")) old = "apple_golden";
-        if (item.equals("golden_carrot")) old = "carrot_golden";
-        if (item.equals("cooked_beef")) old = "beef_cooked";
-        if (item.equals("bow")) old = "bow_standby";
-        return new String[]{A + "textures/item/" + item + ".png", A + "textures/items/" + old + ".png"};
+    static final Map<String, String> OLD = new HashMap<>();
+    static {
+        String names = "totem_of_undying=totem golden_apple=apple_golden golden_carrot=carrot_golden bow=bow_standby fishing_rod=fishing_rod_uncast "
+            + "cooked_beef=beef_cooked cooked_porkchop=porkchop_cooked cooked_chicken=chicken_cooked cooked_mutton=mutton_cooked cooked_cod=fish_cod_cooked "
+            + "cooked_salmon=fish_salmon_cooked baked_potato=potato_baked melon_slice=melon ender_eye=ender_eye firework_rocket=fireworks water_bucket=bucket_water "
+            + "lava_bucket=bucket_lava experience_bottle=experience_bottle book=book_normal enchanted_book=book_enchanted "
+            + "grass_block_top=grass_top grass_block_side=grass_side oak_planks=planks_oak oak_log=log_oak oak_log_top=log_oak_top cobweb=web white_wool=wool_colored_white";
+        for (String pair : names.split(" ")) { String[] kv = pair.split("="); OLD.put(kv[0], kv[1]); }
+    }
+    static final List<String> SKY = List.of("sun", "moon_phases", "clouds", "end_sky", "rain");
+    static final Map<String, String[]> BLOCKS = new LinkedHashMap<>();
+    static {
+        for (String b : "stone cobblestone dirt sand oak_planks obsidian crying_obsidian netherrack end_stone glass bedrock cobweb white_wool diamond_ore iron_ore gold_ore emerald_ore diamond_block gold_block iron_block netherite_block".split(" "))
+            BLOCKS.put(b, new String[]{b});
+        BLOCKS.put("grass_block", new String[]{"grass_block_top", "grass_block_side"});
+        BLOCKS.put("oak_log", new String[]{"oak_log", "oak_log_top"});
+        BLOCKS.put("tnt", new String[]{"tnt_side", "tnt_top", "tnt_bottom"});
+        BLOCKS.put("crafting_table", new String[]{"crafting_table_top", "crafting_table_side", "crafting_table_front"});
+        BLOCKS.put("ancient_debris", new String[]{"ancient_debris_side", "ancient_debris_top"});
+    }
+
+    static String[] both(String dir, String oldDir, String name) {
+        String old = OLD.getOrDefault(name, name.replace("golden_", "gold_").replace("wooden_", "wood_"));
+        return new String[]{A + "textures/" + dir + "/" + name + ".png", A + "textures/" + oldDir + "/" + old + ".png"};
+    }
+
+    /** Где в паке искать картинку для предмета, блока или неба. */
+    static String[] texturePaths(String id) {
+        if (SKY.contains(id)) return new String[]{A + "textures/environment/" + id + ".png"};
+        if (BLOCKS.containsKey(id)) return both("block", "blocks", BLOCKS.get(id)[0]);
+        return both("item", "items", id);
     }
 
     static void write(String path, byte[] data) throws IOException {
@@ -171,19 +193,24 @@ public class Packs {
     }
 
     static void armor(String material, int layer) throws IOException {
+        composite(material, layer, "");
+        if (material.equals("leather")) composite(material, layer, "_overlay");
+    }
+
+    static void composite(String material, int layer, String suffix) throws IOException {
         String dir = layer == 1 ? "humanoid" : "humanoid_leggings";
-        String target = "textures/entity/equipment/" + dir + "/" + material + ".png";
-        String old = material.equals("golden") ? "gold" : material;
+        String target = "textures/entity/equipment/" + dir + "/" + material + suffix + ".png";
+        String old = material.equals("turtle_scute") ? "turtle" : material;
         BufferedImage result = vanilla(target);
         if (result == null) return;
         boolean changed = false;
+        String prefix = material.equals("gold") ? "golden" : old;
         String[] parts = layer == 1 ? new String[]{"helmet", "chestplate", "boots"} : new String[]{"leggings"};
         for (String part : parts) {
-            String name = selection.get((material.equals("gold") ? "golden" : material) + "_" + part);
-            if (name == null) continue;
+            String name = selection.get(prefix + "_" + part);
+            if (name == null || !list().contains(name)) continue;
             try (Pack pack = new Pack(name)) {
-                String gold = material.equals("gold") ? "gold" : old;
-                BufferedImage src = image(pack.read(A + target, A + "textures/models/armor/" + gold + "_layer_" + layer + ".png"));
+                BufferedImage src = image(pack.read(A + target, A + "textures/models/armor/" + old + "_layer_" + layer + suffix + ".png"));
                 if (src == null) continue;
                 int[] r = switch (part) {
                     case "helmet" -> new int[]{0, 0, 64, 16};
@@ -214,6 +241,12 @@ public class Packs {
                 String item = e.getKey();
                 if (!list().contains(e.getValue())) continue;
                 try (Pack pack = new Pack(e.getValue())) {
+                    if (SKY.contains(item)) { copyTexture(pack, texturePaths(item), texturePaths(item)[0]); continue; }
+                    if (BLOCKS.containsKey(item)) {
+                        for (String t : BLOCKS.get(item)) copyTexture(pack, both("block", "blocks", t), A + "textures/block/" + t + ".png");
+                        continue;
+                    }
+                    if (item.startsWith("leather_")) copyTexture(pack, texturePaths(item + "_overlay"), A + "textures/item/" + item + "_overlay.png");
                     copyTexture(pack, texturePaths(item), A + "textures/item/" + item + ".png");
                     if (item.equals("bow")) for (int i = 0; i < 3; i++)
                         copyTexture(pack, texturePaths("bow_pulling_" + i), A + "textures/item/bow_pulling_" + i + ".png");
@@ -225,7 +258,7 @@ public class Packs {
                     copyModel(pack, item);
                 } catch (Exception ex) { ex.printStackTrace(); }
             }
-            for (String m : new String[]{"netherite", "diamond", "iron", "gold"}) { armor(m, 1); armor(m, 2); }
+            for (String m : new String[]{"netherite", "diamond", "iron", "gold", "chainmail", "leather", "turtle_scute"}) { armor(m, 1); armor(m, 2); }
 
             MinecraftClient mc = MinecraftClient.getInstance();
             ResourcePackManager manager = mc.getResourcePackManager();

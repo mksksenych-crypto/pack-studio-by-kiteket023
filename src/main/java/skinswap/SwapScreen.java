@@ -2,7 +2,8 @@ package skinswap;
 
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.item.ItemStack;
+import net.minecraft.registry.Registries;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.texture.NativeImage;
 import net.minecraft.client.texture.NativeImageBackedTexture;
@@ -17,40 +18,154 @@ import java.nio.file.Path;
 import java.util.*;
 
 public class SwapScreen extends Screen {
-    static final String[] CATS = {"Оружие", "Инструменты", "Броня", "Еда", "Прочее", "Талисманы"};
-    static final String[][] ITEMS = {
-        {"netherite_sword", "diamond_sword", "iron_sword", "golden_sword", "bow", "crossbow", "trident", "mace"},
-        {"netherite_pickaxe", "netherite_axe", "netherite_shovel", "netherite_hoe", "diamond_pickaxe", "diamond_axe"},
-        {"netherite_helmet", "netherite_chestplate", "netherite_leggings", "netherite_boots",
-         "diamond_helmet", "diamond_chestplate", "diamond_leggings", "diamond_boots",
-         "iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots",
-         "golden_helmet", "golden_chestplate", "golden_leggings", "golden_boots"},
-        {"golden_apple", "golden_carrot", "cooked_beef"},
-        {"ender_pearl", "elytra", "experience_bottle"},
-        {"totem_of_undying"}};
+    static final String[] CATS = {"Оружие", "Инструменты", "Броня", "Еда", "Прочее", "Талисманы", "Блоки", "Небо"};
+    static final String[] CAT_ICONS = {"netherite_sword", "diamond_pickaxe", "netherite_chestplate", "golden_apple", "ender_pearl", "totem_of_undying", "grass_block", "sunflower"};
+    static final List<List<String>> ITEMS = new ArrayList<>();
+    static {
+        String[] mats = {"netherite", "diamond", "iron", "golden", "stone", "wooden"};
+        List<String> weapons = new ArrayList<>(), tools = new ArrayList<>(), armor = new ArrayList<>();
+        for (String m : mats) {
+            weapons.add(m + "_sword");
+            for (String t : new String[]{"pickaxe", "axe", "shovel", "hoe"}) tools.add(m + "_" + t);
+        }
+        weapons.addAll(words("bow crossbow trident mace arrow"));
+        tools.addAll(words("fishing_rod shears flint_and_steel brush spyglass"));
+        for (String m : new String[]{"netherite", "diamond", "iron", "golden", "chainmail", "leather"})
+            for (String p : new String[]{"helmet", "chestplate", "leggings", "boots"}) armor.add(m + "_" + p);
+        armor.add("turtle_helmet");
+        ITEMS.add(weapons); ITEMS.add(tools); ITEMS.add(armor);
+        ITEMS.add(words("golden_apple golden_carrot apple carrot bread cooked_beef cooked_porkchop cooked_chicken cooked_mutton cooked_cod cooked_salmon baked_potato cookie melon_slice sweet_berries glow_berries pumpkin_pie chorus_fruit honey_bottle mushroom_stew"));
+        ITEMS.add(words("ender_pearl ender_eye elytra experience_bottle firework_rocket snowball egg blaze_rod stick bone feather string gunpowder diamond emerald gold_ingot iron_ingot netherite_ingot nether_star book enchanted_book bucket water_bucket lava_bucket name_tag"));
+        ITEMS.add(words("totem_of_undying"));
+        ITEMS.add(new ArrayList<>(Packs.BLOCKS.keySet()));
+        ITEMS.add(Packs.SKY);
+    }
+    static List<String> words(String s) { return Arrays.asList(s.split(" ")); }
+
+    static final Identifier LOGO = Identifier.of("skinswap", "textures/gui/logo.png");
+    static final int ACCENT = 0xFFFF9F1C, CARD = 0xFF24242E, HOVER = 0xFF34343F, ACTIVE = 0xFF5A3B14;
     static final Map<String, Identifier> ICONS = new HashMap<>();
     static int cat = 0;
     static String item = "netherite_sword";
-    int scroll = 0, left, top, w, h;
+    record Hit(int x, int y, int w, int h, Runnable run) {}
+    final List<Hit> hits = new ArrayList<>();
+    boolean loading = false;
+    int itemScroll = 0, packScroll = 0, left, top, w, h, mx, my;
 
     public SwapScreen() { super(Text.literal("SkinSwap")); Packs.load(); }
 
-    @Override protected void init() {
-        w = Math.min(width - 20, 420); h = Math.min(height - 20, 250);
-        left = (width - w) / 2; top = (height - h) / 2;
-        for (int i = 0; i < CATS.length; i++) {
-            int c = i;
-            addDrawableChild(ButtonWidget.builder(Text.literal(CATS[i]), b -> { cat = c; item = ITEMS[c][0]; scroll = 0; })
-                .dimensions(left + 6, top + 24 + i * 22, 80, 20).build());
-        }
-        int y = top + h - 26;
-        button("Загрузить", left + 6, y, 80, this::openDialog);
-        button("Сбросить", left + w - 184, y, 80, () -> Packs.selection.remove(item));
-        button("Взять в игру", left + w - 98, y, 92, () -> { close(); Packs.apply(); });
+    void box(DrawContext g, int x, int y, int bw, int bh, int color) {
+        g.fill(x + 2, y, x + bw - 2, y + bh, color);
+        g.fill(x, y + 2, x + 2, y + bh - 2, color);
+        g.fill(x + bw - 2, y + 2, x + bw, y + bh - 2, color);
     }
 
-    void button(String label, int x, int y, int bw, Runnable action) {
-        addDrawableChild(ButtonWidget.builder(Text.literal(label), b -> action.run()).dimensions(x, y, bw, 20).build());
+    boolean over(int x, int y, int bw, int bh) { return mx >= x && mx < x + bw && my >= y && my < y + bh; }
+
+    void button(DrawContext g, String label, int x, int y, int bw, int color, Runnable run) {
+        box(g, x, y, bw, 18, over(x, y, bw, 18) ? HOVER : color);
+        g.drawCenteredTextWithShadow(textRenderer, label, x + bw / 2, y + 5, 0xFFFFFFFF);
+        hits.add(new Hit(x, y, bw, 18, run));
+    }
+
+    ItemStack stack(String id) {
+        String shown = switch (id) {
+            case "sun" -> "sunflower";
+            case "moon_phases" -> "clock";
+            case "clouds" -> "white_wool";
+            case "end_sky" -> "ender_eye";
+            case "rain" -> "water_bucket";
+            default -> id;
+        };
+        return new ItemStack(Registries.ITEM.get(Identifier.ofVanilla(shown)));
+    }
+
+    String title(String id) {
+        return switch (id) {
+            case "sun" -> "Солнце";
+            case "moon_phases" -> "Луна";
+            case "clouds" -> "Облака";
+            case "end_sky" -> "Небо Края";
+            case "rain" -> "Дождь";
+            default -> stack(id).getName().getString();
+        };
+    }
+
+    @Override public void render(DrawContext g, int mouseX, int mouseY, float delta) {
+        super.render(g, mouseX, mouseY, delta);
+        mx = mouseX; my = mouseY;
+        hits.clear();
+        w = Math.min(width - 12, 460); h = Math.min(height - 12, 260);
+        left = (width - w) / 2; top = (height - h) / 2;
+        box(g, left - 1, top - 1, w + 2, h + 2, ACCENT);
+        box(g, left, top, w, h, 0xFF15151C);
+        g.fillGradient(left + 2, top + 2, left + w - 2, top + 34, 0xFF3A2410, 0xFF15151C);
+        g.drawTexture(RenderLayer::getGuiTextured, LOGO, left + 8, top + 4, 0, 0, 28, 28, 28, 28);
+        g.drawTextWithShadow(textRenderer, "PACK STUDIO", left + 42, top + 9, ACCENT);
+        g.drawTextWithShadow(textRenderer, "by kiteket023", left + 42, top + 20, 0xFF9999A5);
+        button(g, loading ? "< Назад" : "+ Загрузить", left + w - 90, top + 8, 82, ACTIVE, () -> loading = !loading);
+        if (loading) drawLoading(g); else drawMain(g);
+    }
+
+    void drawLoading(DrawContext g) {
+        int x = left + 12, y = top + 40, bw = w - 24;
+        box(g, x, y, bw, 82, ACCENT);
+        box(g, x + 1, y + 1, bw - 2, 80, CARD);
+        g.drawTexture(RenderLayer::getGuiTextured, LOGO, left + w / 2 - 16, y + 6, 0, 0, 32, 32, 32, 32);
+        g.drawCenteredTextWithShadow(textRenderer, "Перетащи сюда zip с ресурспаками", left + w / 2, y + 44, 0xFFFFFFFF);
+        button(g, "Выбрать файлы", left + w / 2 - 55, y + 58, 110, ACTIVE, this::openDialog);
+        List<String> list = Packs.list();
+        g.drawTextWithShadow(textRenderer, "Загружено паков: " + list.size(), x, y + 90, 0xFF9999A5);
+        int rows = Math.max(1, (h - 146) / 20), start = Math.min(packScroll / 20, Math.max(0, list.size() - rows));
+        for (int i = start; i < Math.min(list.size(), start + rows); i++) {
+            String name = list.get(i);
+            int ry = y + 102 + (i - start) * 20;
+            box(g, x, ry, bw - 24, 18, CARD);
+            g.drawTextWithShadow(textRenderer, textRenderer.trimToWidth(name, bw - 36), x + 6, ry + 5, 0xFFDDDDDD);
+            button(g, "X", x + bw - 20, ry, 20, 0xFF5A1E1E, () -> {
+                try { java.nio.file.Files.deleteIfExists(Packs.STORE.resolve(name)); } catch (java.io.IOException e) { e.printStackTrace(); }
+            });
+        }
+    }
+
+    void drawMain(DrawContext g) {
+        int step = Math.min(24, (h - 40) / CATS.length);
+        for (int i = 0; i < CATS.length; i++) {
+            int c = i, y = top + 38 + i * step;
+            box(g, left + 6, y, 88, step - 2, c == cat ? ACTIVE : over(left + 6, y, 88, step - 2) ? HOVER : CARD);
+            g.drawItem(stack(CAT_ICONS[i]), left + 9, y + (step - 18) / 2);
+            g.drawTextWithShadow(textRenderer, CATS[i], left + 28, y + (step - 10) / 2, 0xFFEEEEEE);
+            hits.add(new Hit(left + 6, y, 88, step - 2, () -> { cat = c; item = ITEMS.get(c).get(0); itemScroll = 0; packScroll = 0; }));
+        }
+        int ix = left + 100, iy = top + 38, ih = h - 68;
+        List<String> items = ITEMS.get(cat);
+        g.enableScissor(ix, iy, ix + 132, iy + ih);
+        for (int i = 0; i < items.size(); i++) {
+            String id = items.get(i);
+            int x = ix + i % 6 * 22, y = iy + i / 6 * 22 - itemScroll;
+            box(g, x, y, 20, 20, id.equals(item) ? ACCENT : over(x, y, 20, 20) ? HOVER : CARD);
+            g.drawItem(stack(id), x + 2, y + 2);
+            if (Packs.selection.containsKey(id)) g.fill(x + 15, y + 1, x + 19, y + 5, 0xFF4CD964);
+            if (y >= iy && y + 20 <= iy + ih) hits.add(new Hit(x, y, 20, 20, () -> { item = id; packScroll = 0; }));
+        }
+        g.disableScissor();
+
+        int px = ix + 140, pw = left + w - 6 - px, cols = Math.max(1, pw / 58);
+        g.drawTextWithShadow(textRenderer, textRenderer.trimToWidth(title(item), pw), px, iy, ACCENT);
+        List<String> list = Packs.list().stream().filter(p -> icon(p, item) != null).toList();
+        if (list.isEmpty()) g.drawTextWithShadow(textRenderer, "Нет паков с этим", px, iy + 18, 0xFF9999A5);
+        g.enableScissor(px, iy + 14, left + w, iy + ih);
+        for (int i = 0; i < list.size(); i++) {
+            String pack = list.get(i);
+            int x = px + i % cols * 58, y = iy + 14 + i / cols * 58 - packScroll;
+            box(g, x, y, 54, 54, pack.equals(Packs.selection.get(item)) ? ACTIVE : over(x, y, 54, 54) ? HOVER : CARD);
+            g.drawTexture(RenderLayer::getGuiTextured, icon(pack, item), x + 11, y + 4, 0, 0, 32, 32, 32, 32);
+            g.drawCenteredTextWithShadow(textRenderer, textRenderer.trimToWidth(pack.replace(".zip", ""), 50), x + 27, y + 42, 0xFFDDDDDD);
+            if (y >= iy + 14 && y + 54 <= iy + ih) hits.add(new Hit(x, y, 54, 54, () -> Packs.selection.put(item, pack)));
+        }
+        g.disableScissor();
+        button(g, "Сбросить", left + w - 184, top + h - 24, 80, CARD, () -> Packs.selection.remove(item));
+        button(g, "Взять в игру", left + w - 98, top + h - 24, 92, 0xFFB86B00, () -> { close(); Packs.apply(); });
     }
 
     void openDialog() {
@@ -70,7 +185,7 @@ public class SwapScreen extends Screen {
         ICONS.clear();
     }
 
-      @Override public void onFilesDropped(List<Path> paths) { imported(paths); }
+    @Override public void onFilesDropped(List<Path> paths) { imported(paths); }
 
     Identifier icon(String pack, String it) {
         String key = pack + "|" + it;
@@ -94,56 +209,22 @@ public class SwapScreen extends Screen {
         return id;
     }
 
-    int cols() { return Math.max(1, (w - 98) / 58); }
-    List<String> packs() { return Packs.list().stream().filter(p -> icon(p, item) != null).toList(); }
-
-    // верхний ряд: предметы категории; ниже: карточки паков
-    int itemCols() { return (w - 98) / 22; }
-    int gridTop() { return top + 30 + ((ITEMS[cat].length - 1) / itemCols() + 1) * 22; }
-
-    @Override public void renderBackground(DrawContext g, int mx, int my, float delta) {
-        super.renderBackground(g, mx, my, delta);
-        g.fill(left, top, left + w, top + h, 0xF0141418);
-        g.drawTextWithShadow(textRenderer, "SkinSwap", left + 8, top + 8, 0xFFFFA726);
-        g.drawTextWithShadow(textRenderer, CATS[cat] + ": " + item.replace('_', ' '), left + 94, top + 8, 0xFFFFFFFF);
-        for (int i = 0; i < ITEMS[cat].length; i++) {
-            int x = left + 94 + i % itemCols() * 22, y = top + 22 + i / itemCols() * 22;
-            g.fill(x, y, x + 20, y + 20, ITEMS[cat][i].equals(item) ? 0xFF8A5A1E : 0xFF26262C);
-            var stack = new net.minecraft.item.ItemStack(net.minecraft.registry.Registries.ITEM.get(Identifier.ofVanilla(ITEMS[cat][i])));
-            g.drawItem(stack, x + 2, y + 2);
-        }
-        List<String> list = packs();
-        if (list.isEmpty()) g.drawTextWithShadow(textRenderer, "Нажми «Загрузить» или перетащи zip сюда", left + 94, gridTop() + 10, 0xFFAAAAAA);
-        g.enableScissor(left + 92, gridTop(), left + w, top + h - 30);
-        for (int i = 0; i < list.size(); i++) {
-            int x = left + 94 + i % cols() * 58, y = gridTop() + i / cols() * 58 - scroll;
-            String pack = list.get(i);
-            g.fill(x, y, x + 54, y + 54, pack.equals(Packs.selection.get(item)) ? 0xFF8A5A1E : 0xFF26262C);
-            // квадратный первый кадр, если текстура анимированная
-            g.drawTexture(RenderLayer::getGuiTextured, icon(pack, item), x + 11, y + 4, 0, 0, 32, 32, 32, 32, 32, 32);
-            g.drawCenteredTextWithShadow(textRenderer, textRenderer.trimToWidth(pack.replace(".zip", ""), 52), x + 27, y + 42, 0xFFDDDDDD);
-        }
-        g.disableScissor();
+    @Override public boolean mouseClicked(double x, double y, int btn) {
+        mx = (int) x; my = (int) y;
+        for (Hit hit : List.copyOf(hits)) if (over(hit.x(), hit.y(), hit.w(), hit.h())) { hit.run().run(); return true; }
+        return super.mouseClicked(x, y, btn);
     }
 
-    @Override public boolean mouseClicked(double mx, double my, int button) {
-        for (int i = 0; i < ITEMS[cat].length; i++) {
-            int x = left + 94 + i % itemCols() * 22, y = top + 22 + i / itemCols() * 22;
-            if (mx >= x && mx < x + 20 && my >= y && my < y + 20) { item = ITEMS[cat][i]; scroll = 0; return true; }
+    @Override public boolean mouseScrolled(double x, double y, double sx, double sy) {
+        int d = (int) (sy * 20);
+        if (!loading && x < left + 236) {
+            int max = Math.max(0, (ITEMS.get(cat).size() + 5) / 6 * 22 - (h - 68));
+            itemScroll = Math.max(0, Math.min(max, itemScroll - d));
+        } else {
+            int cols = Math.max(1, (w - 246) / 58);
+            int max = loading ? Packs.list().size() * 20 : Math.max(0, (Packs.list().size() + cols - 1) / cols * 58 - (h - 82));
+            packScroll = Math.max(0, Math.min(max, packScroll - d));
         }
-        if (my >= gridTop() && my < top + h - 30) {
-            List<String> list = packs();
-            for (int i = 0; i < list.size(); i++) {
-                int x = left + 94 + i % cols() * 58, y = gridTop() + i / cols() * 58 - scroll;
-                if (mx >= x && mx < x + 54 && my >= y && my < y + 54) { Packs.selection.put(item, list.get(i)); return true; }
-            }
-        }
-        return super.mouseClicked(mx, my, button);
-    }
-
-    @Override public boolean mouseScrolled(double mx, double my, double sx, double sy) {
-        int rows = (packs().size() + cols() - 1) / cols();
-        scroll = Math.max(0, Math.min(Math.max(0, rows * 58 - (top + h - 30 - gridTop())), scroll - (int) (sy * 20)));
         return true;
     }
 }
